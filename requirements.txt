@@ -1,9 +1,11 @@
+
 pymupdf
 langchain
 langchain-community
 langchain-text-splitters
 sentence-transformers
 faiss-cpu
-google-generativeai
+google-genai
 python-dotenv
 streamlit
+numpy

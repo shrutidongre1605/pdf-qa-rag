@@ -1,3 +1,5 @@
+
+from pathlib import Path
 import os
 import pickle
 
@@ -9,53 +11,122 @@ from app.embeddings import (
 )
 
 
+VECTORSTORE_DIR = Path("vectorstore")
+
+INDEX_PATH = VECTORSTORE_DIR / "index.faiss"
+CHUNKS_PATH = VECTORSTORE_DIR / "chunks.pkl"
+
+
+def load_vectorstore():
+
+    if not INDEX_PATH.exists() or not CHUNKS_PATH.exists():
+        return None, []
+
+    index = faiss.read_index(str(INDEX_PATH))
+
+    with open(CHUNKS_PATH, "rb") as file:
+        chunks = pickle.load(file)
+
+    if index.ntotal != len(chunks):
+        raise ValueError(
+            "FAISS index and chunk metadata are inconsistent."
+        )
+
+    return index, chunks
+
+
+def get_indexed_hashes():
+
+    _, chunks = load_vectorstore()
+
+    return {
+        chunk["source_hash"]
+        for chunk in chunks
+        if chunk.get("source_hash")
+    }
+
+
 def create_vectorstore(chunks):
 
-    # Load embedding model
+    if not chunks:
+        raise ValueError("No chunks to index.")
+
+    VECTORSTORE_DIR.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    existing_index, existing_chunks = load_vectorstore()
+
+    existing_hashes = get_indexed_hashes()
+
+    incoming_hashes = {
+        chunk.get("source_hash")
+        for chunk in chunks
+        if chunk.get("source_hash")
+    }
+
+    if existing_hashes.intersection(incoming_hashes):
+        raise ValueError("Document already indexed.")
+
     model = load_embedding_model()
 
-    # Create embeddings
     embeddings = create_embeddings(
         chunks,
         model
     )
 
-    # Get vector dimension
-    dimension = embeddings.shape[1]
+    embeddings = embeddings.astype("float32")
 
-    # Create FAISS index
-    index = faiss.IndexFlatL2(
-        dimension
-    )
+    if existing_index is None:
 
-    # Add embeddings
+        dimension = embeddings.shape[1]
+
+        index = faiss.IndexFlatL2(dimension)
+
+    else:
+
+        index = existing_index
+
+        if index.d != embeddings.shape[1]:
+            raise ValueError(
+                "Embedding dimension mismatch."
+            )
+
     index.add(embeddings)
 
-    # Create directory
-    os.makedirs(
-        "vectorstore",
-        exist_ok=True
-    )
+    all_chunks = existing_chunks + chunks
 
-    # Save FAISS index
-    faiss.write_index(
-        index,
-        "vectorstore/index.faiss"
-    )
+    index_temp = VECTORSTORE_DIR / "index.tmp"
+    chunks_temp = VECTORSTORE_DIR / "chunks.tmp"
 
-    # Save chunks
-    with open(
-        "vectorstore/chunks.pkl",
-        "wb"
-    ) as file:
+    try:
 
-        pickle.dump(
-            chunks,
-            file
+        faiss.write_index(
+            index,
+            str(index_temp)
         )
 
+        with open(chunks_temp, "wb") as file:
+            pickle.dump(all_chunks, file)
+
+        os.replace(index_temp, INDEX_PATH)
+        os.replace(chunks_temp, CHUNKS_PATH)
+
+    finally:
+
+        if index_temp.exists():
+            index_temp.unlink()
+
+        if chunks_temp.exists():
+            chunks_temp.unlink()
+
     print(
-        "Vector database created successfully!"
+        f"Successfully indexed {len(chunks)} chunks."
+    )
+
+    print(
+        f"Total vectors: {index.ntotal}"
     )
 
     return index

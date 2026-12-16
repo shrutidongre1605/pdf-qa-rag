@@ -1,31 +1,31 @@
+
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
 def create_chunks(pages):
-    """
-    Split extracted PDF pages into smaller chunks.
 
-    Each chunk retains its original page number.
-    """
-
-    splitter = RecursiveCharacterTextSplitter(
+    text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=1000,
-        chunk_overlap=200
+        chunk_overlap=200,
+        separators=["\n\n", "\n", " ", ""]
     )
 
     chunks = []
 
     for page in pages:
 
-        page_chunks = splitter.split_text(
+        text_chunks = text_splitter.split_text(
             page["text"]
         )
 
-        for chunk in page_chunks:
+        for chunk in text_chunks:
 
-            chunks.append({
-                "text": chunk,
-                "page": page["page"]
-            })
+            if chunk.strip():
+
+                chunks.append({
+                    "text": chunk,
+                    "page": page["page"],
+                    "source": page["source"]
+                })
 
     return chunks

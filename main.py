@@ -1,105 +1,98 @@
-import os
+
+from pathlib import Path
+import hashlib
 
 from app.ingestion import extract_text
 from app.chunking import create_chunks
-from app.vectorstore import create_vectorstore
-from app.retriever import search
-from app.llm import generate_answer
+from app.vectorstore import (
+    create_vectorstore,
+    get_indexed_hashes
+)
 
 
-PDF_PATH = "data/pdfs/operating_system.pdf"
+PDF_DIRECTORY = Path("data/pdfs")
 
 
-# -----------------------------
-# Create vector database
-# -----------------------------
+def calculate_file_hash(pdf_path):
 
-if not os.path.exists(
-    "vectorstore/index.faiss"
-):
+    sha256 = hashlib.sha256()
 
-    print("Reading PDF...")
+    with open(pdf_path, "rb") as file:
 
-    pages = extract_text(
-        PDF_PATH
+        for block in iter(
+            lambda: file.read(1024 * 1024),
+            b""
+        ):
+            sha256.update(block)
+
+    return sha256.hexdigest()
+
+
+def process_pdf(pdf_path):
+
+    pdf_path = Path(pdf_path)
+
+    print(f"\nProcessing: {pdf_path.name}")
+
+    try:
+
+        file_hash = calculate_file_hash(pdf_path)
+
+        if file_hash in get_indexed_hashes():
+
+            print("Document already indexed. Skipping.")
+
+            return False
+
+        pages = extract_text(pdf_path)
+
+        chunks = create_chunks(pages)
+
+        for chunk in chunks:
+            chunk["source_hash"] = file_hash
+
+        print(f"Pages extracted: {len(pages)}")
+        print(f"Chunks created: {len(chunks)}")
+
+        create_vectorstore(chunks)
+
+        print(f"Successfully indexed: {pdf_path.name}")
+
+        return True
+
+    except Exception as error:
+
+        print(f"Error processing {pdf_path.name}: {error}")
+
+        return False
+
+
+def process_pdfs():
+
+    PDF_DIRECTORY.mkdir(
+        parents=True,
+        exist_ok=True
     )
 
-    print(
-        f"Total pages: {len(pages)}"
+    pdf_files = list(
+        PDF_DIRECTORY.glob("*.pdf")
     )
 
-    print("Creating chunks...")
+    if not pdf_files:
+        print("No PDF files found.")
+        return
 
-    chunks = create_chunks(
-        pages
-    )
+    successful = 0
 
-    print(
-        f"Total chunks: {len(chunks)}"
-    )
+    for pdf_path in pdf_files:
 
-    print("Creating embeddings...")
+        if process_pdf(pdf_path):
+            successful += 1
 
-    create_vectorstore(
-        chunks
-    )
+    print("\nIndexing completed.")
 
-
-# -----------------------------
-# Question answering
-# -----------------------------
-
-question = input(
-    "\nAsk a question: "
-)
+    print(f"New documents indexed: {successful}")
 
 
-print(
-    "\nSearching PDF..."
-)
-
-results = search(
-    question,
-    top_k=3
-)
-
-
-# Create context
-context = ""
-
-for result in results:
-
-    context += f"""
-Page {result['page']}:
-
-{result['text']}
-
-"""
-
-
-print(
-    "Generating answer..."
-)
-
-answer = generate_answer(
-    question,
-    context
-)
-
-
-print(
-    "\n========== ANSWER =========="
-)
-
-print(answer)
-
-
-print(
-    "\n========== SOURCES =========="
-)
-
-for result in results:
-
-    print(
-        f"Page {result['page']}"
-    )
+if __name__ == "__main__":
+    process_pdfs()
